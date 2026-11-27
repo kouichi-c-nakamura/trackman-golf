@@ -131,11 +131,15 @@ def plot_trackman_plotly(
         return None, ""
 
     def get_club_symbol_and_label(club_name):
-        c = club_name.lower()
-        if c == "7i":
+        c = club_name.lower().strip()
+        if c in ["d", "driver", "1w", "dr"]:
+            return "square", "D"
+        elif c == "7i":
             return "triangle-up", "7i"
-        elif c in ["driver", "1w", "dr"]:
-            return "square", "Driver"
+        elif c == "9i":
+            return "circle", "9i"
+        elif c in ["pw", "pitching wedge"]:
+            return "diamond", "PW"
         return "circle", club_name
 
     fig = make_subplots(
@@ -543,17 +547,25 @@ def plot_trackman_plotly(
     )
 
     # --- 凡例 ---
-    ordered_clubs = []
-    for std_c in ["9i", "7i", "driver", "1w"]:
-        for c in unique_clubs:
-            if c.lower() == std_c and c not in ordered_clubs:
-                ordered_clubs.append(c)
-    for c in unique_clubs:
-        if c not in ordered_clubs:
-            ordered_clubs.append(c)
+    # --- 凡例 (D, 7i, 9i, PW の順) ---
+    club_priority = {
+        "D": 0,
+        "7i": 1,
+        "9i": 2,
+        "PW": 3,
+    }
 
-    for club in ordered_clubs:
+    seen_labels = set()
+    legend_items = []
+    for club in unique_clubs:
         sym, label = get_club_symbol_and_label(club)
+        if label not in seen_labels:
+            seen_labels.add(label)
+            legend_items.append((club_priority.get(label, 99), sym, label))
+
+    legend_items.sort(key=lambda x: x[0])
+
+    for _, sym, label in legend_items:
         fig.add_trace(
             go.Scatter(
                 x=[None],
@@ -654,7 +666,7 @@ def plot_trackman_plotly(
                 dict(label="-", method="skip"),
             ],
         ),
-        # 2. 距離モード切り替え: Carry / Total (xを0.20 -> 0.23へ右シフト)
+        # 2. 距離モード切り替え: Carry / Total
         dict(
             type="buttons",
             direction="right",
@@ -669,7 +681,7 @@ def plot_trackman_plotly(
                 dict(label="Total", method="skip"),
             ],
         ),
-        # 3. ツール操作: Pan, Zoom, Reset (xを0.33 -> 0.38へ右シフト)
+        # 3. ツール操作: Pan, Zoom, Reset
         dict(
             type="buttons",
             direction="right",
@@ -688,7 +700,7 @@ def plot_trackman_plotly(
                 ),
             ],
         ),
-        # 4. 日付選択ドロップダウン (xを0.51 -> 0.58へ右シフト)
+        # 4. 日付選択ドロップダウン
         dict(
             type="dropdown",
             direction="down",
