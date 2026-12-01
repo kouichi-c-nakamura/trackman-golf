@@ -29,6 +29,20 @@ def parse_left_right_y(val):
         return np.nan
 
 
+def normalize_club_label(club_name):
+    """クラブ表記を D, 7i, 9i, PW に正規化"""
+    c = str(club_name).lower().strip()
+    if c in ["d", "driver", "1w", "dr"]:
+        return "D"
+    elif c == "7i":
+        return "7i"
+    elif c == "9i":
+        return "9i"
+    elif c in ["pw", "pitching wedge"]:
+        return "PW"
+    return str(club_name).strip()
+
+
 def load_and_aggregate_trackman_data(data_dir="data"):
     """
     'data/YYYY-MM-DD.csv' 形式のファイルを読み込んで全セッションを統合
@@ -84,7 +98,6 @@ def load_and_aggregate_trackman_data(data_dir="data"):
         if col in full_df.columns:
             full_df[col] = pd.to_numeric(full_df[col], errors="coerce")
 
-    # 万が一「トータル (yds)」列がない場合の安全策
     if "トータル (yds)" not in full_df.columns:
         full_df["トータル (yds)"] = np.nan
 
@@ -131,16 +144,16 @@ def plot_trackman_plotly(
         return None, ""
 
     def get_club_symbol_and_label(club_name):
-        c = club_name.lower().strip()
-        if c in ["d", "driver", "1w", "dr"]:
+        label = normalize_club_label(club_name)
+        if label == "D":
             return "square", "D"
-        elif c == "7i":
+        elif label == "7i":
             return "triangle-up", "7i"
-        elif c == "9i":
+        elif label == "9i":
             return "circle", "9i"
-        elif c in ["pw", "pitching wedge"]:
+        elif label == "PW":
             return "diamond", "PW"
-        return "circle", club_name
+        return "circle", label
 
     fig = make_subplots(
         rows=2,
@@ -198,15 +211,15 @@ def plot_trackman_plotly(
         for idx, row in df.iterrows()
     }
 
-    # 最小サイズの適用
     df["peak_height_sizes"] = (
         df["最高到達点_num"].clip(lower=min_peak_height) * height_scale
     )
     df["launch_angle_sizes"] = (
         df["打出角_num"].clip(lower=min_launch_angle) * launch_scale
     )
+    df["club_norm"] = df["Club-type"].apply(normalize_club_label)
 
-    # --- 散布図プロット (1段目: Carryトレース & Totalトレース / 2段目: 左右打出角) ---
+    # --- 散布図プロット ---
     unique_clubs = df["Club-type"].unique()
     colorbar_shown = False
     COLORMAP = "Turbo"
@@ -236,7 +249,7 @@ def plot_trackman_plotly(
             else None
         )
 
-        # 1段目-A: キャリー (yds) トレース (初期表示: visible=True)
+        # 1段目-A: キャリー (yds) トレース
         scatter_carry = go.Scatter(
             x=sub["global_shot_no"],
             y=sub["キャリー (yds)"],
@@ -262,7 +275,7 @@ def plot_trackman_plotly(
         fig.add_trace(scatter_carry, row=1, col=1)
         carry_trace_indices.append(len(fig.data) - 1)
 
-        # 1段目-B: トータル (yds) トレース (初期非表示: visible=False)
+        # 1段目-B: トータル (yds) トレース
         scatter_total = go.Scatter(
             x=sub["global_shot_no"],
             y=sub["トータル (yds)"],
@@ -290,7 +303,7 @@ def plot_trackman_plotly(
 
         colorbar_shown = True
 
-        # 2段目: 左右打出角 (常に表示)
+        # 2段目: 左右打出角
         scatter2 = go.Scatter(
             x=sub["global_shot_no"],
             y=sub["左右打出角_y"],
@@ -314,45 +327,61 @@ def plot_trackman_plotly(
         )
         fig.add_trace(scatter2, row=2, col=1)
 
-    # 初期最大キャリー値の取得
-    initial_max_carry = 0
-    initial_max_x = 0
-    if "キャリー (yds)" in df.columns and not df["キャリー (yds)"].dropna().empty:
-        max_idx = df["キャリー (yds)"].idxmax()
-        initial_max_carry = float(df.loc[max_idx, "キャリー (yds)"])
-        initial_max_x = int(df.loc[max_idx, "global_shot_no"])
+    # --- クラブ別 Max ハイライトトレース (D, 7i, 9i のみ / PWは除外) ---
+    max_target_clubs = [
+        {"club": "D", "color": "#b71c1c", "star_color": "#e53935"},
+        {"club": "7i", "color": "#0d47a1", "star_color": "#1e88e5"},
+        {"club": "9i", "color": "#e65100", "star_color": "#fb8c00"},
+    ]
+    max_trace_map = {}
 
-    # 最大値強調用専用トレース
-    fig.add_trace(
-        go.Scatter(
-            x=[initial_max_x],
-            y=[initial_max_carry],
-            mode="text+markers",
-            text=[f"<b>All-Time Max Carry: {int(round(initial_max_carry))} yds</b>"],
-            textposition="top center",
-            textfont=dict(size=13, color="#b71c1c"),
-            marker=dict(
-                symbol="star",
-                size=16,
-                color="red",
-                line=dict(width=1.5, color="black"),
+    for m_cfg in max_target_clubs:
+        c_key = m_cfg["club"]
+        c_sub = df[df["club_norm"] == c_key]
+        init_x = 0
+        init_y = 0
+        init_vis = False
+        init_txt = ""
+
+        if not c_sub.empty and "キャリー (yds)" in c_sub.columns and not c_sub["キャリー (yds)"].dropna().empty:
+            m_idx = c_sub["キャリー (yds)"].idxmax()
+            init_y = float(c_sub.loc[m_idx, "キャリー (yds)"])
+            init_x = int(c_sub.loc[m_idx, "global_shot_no"])
+            init_vis = True
+            init_txt = f"<b>[{c_key}] All-Time Max: {int(round(init_y))} yds</b>"
+
+        fig.add_trace(
+            go.Scatter(
+                x=[init_x],
+                y=[init_y],
+                mode="text+markers",
+                visible=init_vis,
+                text=[init_txt],
+                textposition="top center",
+                textfont=dict(size=12, color=m_cfg["color"]),
+                marker=dict(
+                    symbol="star",
+                    size=15,
+                    color=m_cfg["star_color"],
+                    line=dict(width=1.4, color="black"),
+                ),
+                hoverinfo="skip",
+                showlegend=False,
+                name=f"MaxHighlight_{c_key}",
             ),
-            hoverinfo="skip",
-            showlegend=False,
-            name="MaxHighlight",
-        ),
-        row=1,
-        col=1,
-    )
-    max_trace_idx = len(fig.data) - 1
+            row=1,
+            col=1,
+        )
+        max_trace_map[c_key] = len(fig.data) - 1
 
-    # 最大値探索用リスト（キャリーとトータルの両方を保持）
+    # 最大値探索用リスト（D, 7i, 9i の判定用に正規化クラブ名も保持）
     shot_dist_list = []
     for _, r in df.iterrows():
         c_val = r.get("キャリー (yds)")
         t_val = r.get("トータル (yds)")
         shot_dist_list.append({
             "x": int(r["global_shot_no"]),
+            "club": r["club_norm"],
             "carry": float(c_val) if pd.notna(c_val) else None,
             "total": float(t_val) if pd.notna(t_val) else None,
         })
@@ -430,7 +459,6 @@ def plot_trackman_plotly(
             c_sub = sub[sub["Club-type"] == c_name]
             n_c = len(c_sub)
 
-            # キャリー
             c_carry = c_sub["キャリー (yds)"].dropna()
             carry_str = "N/A"
             if not c_carry.empty:
@@ -440,7 +468,6 @@ def plot_trackman_plotly(
                 sd_part = f" ± {c_sd_carry:.1f}" if pd.notna(c_sd_carry) else ""
                 carry_str = f"avg {c_avg_carry:.1f}{sd_part} yds (max {c_max_carry:.1f})"
 
-            # トータル
             c_total = c_sub["トータル (yds)"].dropna()
             total_str = "N/A"
             if not c_total.empty:
@@ -450,7 +477,6 @@ def plot_trackman_plotly(
                 sd_part = f" ± {c_sd_total:.1f}" if pd.notna(c_sd_total) else ""
                 total_str = f"avg {c_avg_total:.1f}{sd_part} yds (max {c_max_total:.1f})"
 
-            # ボールスピード
             c_speed = c_sub["ボールスピード (m/s)"].dropna()
             speed_str = "N/A"
             if not c_speed.empty:
@@ -460,11 +486,9 @@ def plot_trackman_plotly(
                 sd_part = f" ± {c_sd_speed:.1f}" if pd.notna(c_sd_speed) else ""
                 speed_str = f"avg {c_avg_speed:.1f}{sd_part} m/s (max {c_max_speed:.1f})"
 
-            # 打出角
             c_launch = c_sub["打出角 (度)"].dropna()
             launch_str = f"{c_launch.mean():.1f}°" if not c_launch.empty else "N/A"
 
-            # 左右打出角
             c_horiz = c_sub["左右打出角_y"].dropna()
             if not c_horiz.empty:
                 h_mean = c_horiz.mean()
@@ -497,7 +521,6 @@ def plot_trackman_plotly(
         )
         daily_stats_dict[date_str] = stats_html
 
-        # 1段目 90° 回転背景日付
         fig.add_annotation(
             x=text_x,
             y=0.95,
@@ -510,7 +533,6 @@ def plot_trackman_plotly(
             xanchor="left",
             yanchor="top",
         )
-        # 2段目 90° 回転背景日付
         fig.add_annotation(
             x=text_x,
             y=0.95,
@@ -546,7 +568,6 @@ def plot_trackman_plotly(
         align="left",
     )
 
-    # --- 凡例 ---
     # --- 凡例 (D, 7i, 9i, PW の順) ---
     club_priority = {
         "D": 0,
@@ -628,9 +649,12 @@ def plot_trackman_plotly(
             )
         )
 
-    # 軸設定（Y軸上限はトータル飛距離も考慮して170に設定）
+    # 初期ylim: Driverが含まれる場合は260、含まれない場合は160
+    has_driver_all = (df["club_norm"] == "D").any()
+    initial_ymax = 260 if has_driver_all else 160
+
     fig.update_yaxes(
-        title_text="Carry (yds)", range=[0, 170], fixedrange=True, row=1, col=1
+        title_text="Carry (yds)", range=[0, initial_ymax], fixedrange=True, row=1, col=1
     )
     fig.update_yaxes(
         title_text="Horiz. Launch Angle (deg)",
@@ -648,7 +672,6 @@ def plot_trackman_plotly(
 
     # --- ボタン ＆ ドロップダウン設定 ---
     updatemenus = [
-        # 1. ナビゲーションボタン群: <<, <, >, >>, +, -
         dict(
             type="buttons",
             direction="right",
@@ -666,7 +689,6 @@ def plot_trackman_plotly(
                 dict(label="-", method="skip"),
             ],
         ),
-        # 2. 距離モード切り替え: Carry / Total
         dict(
             type="buttons",
             direction="right",
@@ -681,7 +703,6 @@ def plot_trackman_plotly(
                 dict(label="Total", method="skip"),
             ],
         ),
-        # 3. ツール操作: Pan, Zoom, Reset
         dict(
             type="buttons",
             direction="right",
@@ -700,7 +721,6 @@ def plot_trackman_plotly(
                 ),
             ],
         ),
-        # 4. 日付選択ドロップダウン
         dict(
             type="dropdown",
             direction="down",
@@ -735,7 +755,7 @@ def plot_trackman_plotly(
         margin=dict(t=120, b=60, l=80, r=170),
     )
 
-    # 永続的なグローバルイベントリスナー ＆ Carry/Total トレーススワップスクリプト
+    # 永続的なグローバルイベントリスナー ＆ クラブ別Max更新 ＆ 動的ylim調整スクリプト
     post_script = f"""
     (function() {{
         var sessionRanges = {json.dumps(session_ranges)};
@@ -743,7 +763,7 @@ def plot_trackman_plotly(
         var dailyStats = {json.dumps(daily_stats_dict)};
         var shotDistList = {json.dumps(shot_dist_list)};
         var totalShots = {len(df) + 5};
-        var maxTraceIdx = {max_trace_idx};
+        var maxTraceMap = {json.dumps(max_trace_map)};
         var carryTraceIndices = {json.dumps(carry_trace_indices)};
         var totalTraceIndices = {json.dumps(total_trace_indices)};
 
@@ -784,46 +804,70 @@ def plot_trackman_plotly(
             }});
         }}
 
+        // --- D, 7i, 9i それぞれの画面内最大値を更新 ＋ Driver有無によるylim自動調整 ---
         function updateVisibleMaxDist(gd, targetRange) {{
             if (!gd || !gd._fullLayout || !gd._fullLayout.xaxis) return;
             var curX0 = targetRange ? targetRange[0] : gd._fullLayout.xaxis.range[0];
             var curX1 = targetRange ? targetRange[1] : gd._fullLayout.xaxis.range[1];
             var curSpan = curX1 - curX0;
-
-            var maxShot = null;
-            var maxVal = -Infinity;
+            var isDefault = (curSpan >= totalShots * 0.7);
             var modeKey = currentDistMode;
+
+            var targetClubs = ['D', '7i', '9i'];
+            var bestByClub = {{
+                'D': {{ val: -Infinity, shot: null }},
+                '7i': {{ val: -Infinity, shot: null }},
+                '9i': {{ val: -Infinity, shot: null }}
+            }};
+            var hasDriverInView = false;
 
             for (var i = 0; i < shotDistList.length; i++) {{
                 var s = shotDistList[i];
                 if (s.x >= curX0 && s.x <= curX1) {{
-                    var val = s[modeKey];
-                    if (val !== null && val !== undefined && !isNaN(val) && val > maxVal) {{
-                        maxVal = val;
-                        maxShot = s;
+                    if (s.club === 'D') {{
+                        hasDriverInView = true;
+                    }}
+                    if (bestByClub.hasOwnProperty(s.club)) {{
+                        var val = s[modeKey];
+                        if (val !== null && val !== undefined && !isNaN(val) && val > bestByClub[s.club].val) {{
+                            bestByClub[s.club].val = val;
+                            bestByClub[s.club].shot = s;
+                        }}
                     }}
                 }}
             }}
 
-            if (maxShot && maxVal > -Infinity) {{
-                var isDefault = (curSpan >= totalShots * 0.7);
-                var modeTitle = (currentDistMode === 'total') ? "Total" : "Carry";
-                var labelText = isDefault ? 
-                    ("<b>All-Time Max " + modeTitle + ": " + Math.round(maxVal) + " yds</b>") : 
-                    ("<b>Max " + modeTitle + ": " + Math.round(maxVal) + " yds</b>");
-
-                Plotly.restyle(gd, {{
-                    'x': [[maxShot.x]],
-                    'y': [[maxVal]],
-                    'text': [[labelText]],
-                    'visible': true
-                }}, [maxTraceIdx]);
-            }} else {{
-                Plotly.restyle(gd, {{ 'visible': false }}, [maxTraceIdx]);
+            // Driverが画面内に含まれないときは ylim max を 160 に、含まれるときは 260 に調整
+            var targetYMax = hasDriverInView ? 260 : 160;
+            var currentYRange = gd._fullLayout.yaxis ? gd._fullLayout.yaxis.range : null;
+            if (!currentYRange || Math.abs(currentYRange[1] - targetYMax) > 0.5) {{
+                Plotly.relayout(gd, {{
+                    'yaxis.range': [0, targetYMax]
+                }});
             }}
+
+            targetClubs.forEach(function(clubKey) {{
+                var traceIdx = maxTraceMap[clubKey];
+                if (traceIdx === undefined) return;
+
+                var best = bestByClub[clubKey];
+                if (best.shot && best.val > -Infinity) {{
+                    var labelText = isDefault ?
+                        ("<b>[" + clubKey + "] All-Time Max: " + Math.round(best.val) + " yds</b>") :
+                        ("<b>[" + clubKey + "] Max: " + Math.round(best.val) + " yds</b>");
+
+                    Plotly.restyle(gd, {{
+                        'x': [[best.shot.x]],
+                        'y': [[best.val]],
+                        'text': [[labelText]],
+                        'visible': true
+                    }}, [traceIdx]);
+                }} else {{
+                    Plotly.restyle(gd, {{ 'visible': false }}, [traceIdx]);
+                }}
+            }});
         }}
 
-        // --- Carry トレース群と Total トレース群の visible を直接スワップ ---
         function switchDistanceMode(gd, mode) {{
             if (mode === currentDistMode) return;
             currentDistMode = mode;
@@ -832,7 +876,6 @@ def plot_trackman_plotly(
             var yTitle = showCarry ? "Carry (yds)" : "Total (yds)";
             var subTitle = showCarry ? "Carry & Peak Height" : "Total & Peak Height";
 
-            // Carry トレースの表示切替と Total トレースの表示切替を実行
             Plotly.restyle(gd, {{ 'visible': showCarry }}, carryTraceIndices)
             .then(function() {{
                 return Plotly.restyle(gd, {{ 'visible': !showCarry }}, totalTraceIndices);
@@ -862,7 +905,35 @@ def plot_trackman_plotly(
         tooltip.style.maxWidth = '360px';
         document.body.appendChild(tooltip);
 
+        var hoverTimer = null;
+        var pendingDate = null;
+        var activeDate = null;
+        var lastMouseX = 0;
+        var lastMouseY = 0;
+
+        function positionTooltip(clientX, clientY) {{
+            var posX = clientX + 15;
+            var posY = clientY + 15;
+            if (posX + 360 > window.innerWidth) posX = clientX - 375;
+            if (posY + 260 > window.innerHeight) posY = clientY - 270;
+            tooltip.style.left = posX + 'px';
+            tooltip.style.top = posY + 'px';
+        }}
+
+        function hideSessionTooltip() {{
+            if (hoverTimer) {{
+                clearTimeout(hoverTimer);
+                hoverTimer = null;
+            }}
+            pendingDate = null;
+            activeDate = null;
+            tooltip.style.display = 'none';
+        }}
+
         document.addEventListener('mousemove', function(e) {{
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+
             var gd = document.getElementsByClassName('plotly-graph-div')[0];
             if (!gd || !gd._fullLayout || !gd._fullLayout.xaxis) return;
 
@@ -872,7 +943,7 @@ def plot_trackman_plotly(
             var mousePixelY = e.clientY - rect.top;
 
             if (mousePixelX < 0 || mousePixelX > fl.xaxis._length) {{
-                tooltip.style.display = 'none';
+                hideSessionTooltip();
                 return;
             }}
 
@@ -880,7 +951,7 @@ def plot_trackman_plotly(
             var inRow2 = (mousePixelY >= fl.yaxis2._offset && mousePixelY <= fl.yaxis2._offset + fl.yaxis2._length);
 
             if (!inRow1 && !inRow2) {{
-                tooltip.style.display = 'none';
+                hideSessionTooltip();
                 return;
             }}
 
@@ -897,16 +968,29 @@ def plot_trackman_plotly(
             }}
 
             if (matchedDate && dailyStats[matchedDate]) {{
-                tooltip.innerHTML = dailyStats[matchedDate];
-                tooltip.style.display = 'block';
-                var posX = e.clientX + 15;
-                var posY = e.clientY + 15;
-                if (posX + 360 > window.innerWidth) posX = e.clientX - 375;
-                if (posY + 260 > window.innerHeight) posY = e.clientY - 270;
-                tooltip.style.left = posX + 'px';
-                tooltip.style.top = posY + 'px';
+                // すでに表示中の日付と同じなら位置だけ追従
+                if (activeDate === matchedDate && tooltip.style.display === 'block') {{
+                    positionTooltip(e.clientX, e.clientY);
+                    return;
+                }}
+                // すでに同じ日付の5秒カウントダウン中ならタイマー維持
+                if (pendingDate === matchedDate && hoverTimer !== null) {{
+                    return;
+                }}
+                // 別の日付に移った場合はリセットして新しく5秒タイマー開始
+                hideSessionTooltip();
+                pendingDate = matchedDate;
+                hoverTimer = setTimeout(function() {{
+                    if (pendingDate === matchedDate && dailyStats[matchedDate]) {{
+                        activeDate = matchedDate;
+                        tooltip.innerHTML = dailyStats[matchedDate];
+                        tooltip.style.display = 'block';
+                        positionTooltip(lastMouseX, lastMouseY);
+                    }}
+                    hoverTimer = null;
+                }}, 3000);
             }} else {{
-                tooltip.style.display = 'none';
+                hideSessionTooltip();
             }}
         }});
 
