@@ -4,7 +4,6 @@ from pathlib import Path
 import platform
 import re
 import subprocess
-import webbrowser
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -86,7 +85,6 @@ def load_and_aggregate_trackman_data(data_dir="data"):
     full_df = pd.concat(dfs, ignore_index=True)
     full_df["global_shot_no"] = range(1, len(full_df) + 1)
 
-    # 数値列の安全な型変換（「トータル (yds)」を明示的に変換）
     num_cols = [
         "キャリー (yds)",
         "トータル (yds)",
@@ -101,7 +99,6 @@ def load_and_aggregate_trackman_data(data_dir="data"):
     if "トータル (yds)" not in full_df.columns:
         full_df["トータル (yds)"] = np.nan
 
-    # Club-type の確保
     if "Club-type" not in full_df.columns:
         full_df["Club-type"] = "9i"
     else:
@@ -138,10 +135,10 @@ def plot_trackman_plotly(
     peak_height_samples=[3, 10, 20, 30],
     launch_angle_samples=[5, 10, 20, 30, 40],
 ):
-    """Plotlyによる2段組インタラクティブ散布図"""
+    """Plotlyによる2段組インタラクティブ散布図（HTML統合UI対応）"""
     if df.empty:
         print("DataFrame is empty.")
-        return None, ""
+        return None, "", []
 
     def get_club_symbol_and_label(club_name):
         label = normalize_club_label(club_name)
@@ -159,7 +156,7 @@ def plot_trackman_plotly(
         rows=2,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.08,
+        vertical_spacing=0.09,
         subplot_titles=(
             "Carry & Peak Height",
             "Horiz. Launch Angle & Launch Angle",
@@ -237,10 +234,10 @@ def plot_trackman_plotly(
                 title=dict(
                     text="Ball Speed (m/s)",
                     side="right",
-                    font=dict(size=13),
+                    font=dict(size=12),
                 ),
-                thickness=15,
-                x=1.02,
+                thickness=12,
+                x=1.015,
                 len=0.85,
                 y=0.5,
                 yanchor="middle",
@@ -249,7 +246,7 @@ def plot_trackman_plotly(
             else None
         )
 
-        # 1段目-A: キャリー (yds) トレース
+        # 1段目-A: キャリー (yds)
         scatter_carry = go.Scatter(
             x=sub["global_shot_no"],
             y=sub["キャリー (yds)"],
@@ -275,7 +272,7 @@ def plot_trackman_plotly(
         fig.add_trace(scatter_carry, row=1, col=1)
         carry_trace_indices.append(len(fig.data) - 1)
 
-        # 1段目-B: トータル (yds) トレース
+        # 1段目-B: トータル (yds)
         scatter_total = go.Scatter(
             x=sub["global_shot_no"],
             y=sub["トータル (yds)"],
@@ -327,7 +324,7 @@ def plot_trackman_plotly(
         )
         fig.add_trace(scatter2, row=2, col=1)
 
-    # --- クラブ別 Max ハイライトトレース (D, 7i, 9i のみ / PWは除外) ---
+    # --- クラブ別 Max ハイライトトレース (D, 7i, 9i / PW除外) ---
     max_target_clubs = [
         {"club": "D", "color": "#b71c1c", "star_color": "#e53935"},
         {"club": "7i", "color": "#0d47a1", "star_color": "#1e88e5"},
@@ -374,7 +371,6 @@ def plot_trackman_plotly(
         )
         max_trace_map[c_key] = len(fig.data) - 1
 
-    # 最大値探索用リスト（D, 7i, 9i の判定用に正規化クラブ名も保持）
     shot_dist_list = []
     for _, r in df.iterrows():
         c_val = r.get("キャリー (yds)")
@@ -386,7 +382,7 @@ def plot_trackman_plotly(
             "total": float(t_val) if pd.notna(t_val) else None,
         })
 
-    # 中心線 (0度) — 赤実線
+    # 中心線 (0度)
     fig.add_hline(
         y=0,
         line_dash="solid",
@@ -397,24 +393,14 @@ def plot_trackman_plotly(
         layer="above",
     )
 
-    # --- 各セッションの区切り破線 ＆ 90°回転日付背景テキスト ＆ 統計辞書作成 ---
+    # --- 各セッション区切り破線・日付・統計 ---
     unique_dates = df["date"].unique()
     session_ranges = []
-    session_dropdown_buttons = []
+    session_options = []
     session_meta = []
     daily_stats_dict = {}
 
     initial_xlim = [0, len(df) + 5]
-
-    session_dropdown_buttons.append(
-        dict(
-            label="All Dates",
-            method="relayout",
-            args=[
-                {"xaxis.range": initial_xlim, "xaxis2.range": initial_xlim}
-            ],
-        )
-    )
 
     for i, date_str in enumerate(unique_dates):
         sub = df[df["date"] == date_str]
@@ -425,14 +411,12 @@ def plot_trackman_plotly(
 
         text_x = start_x - 0.2
         session_meta.append({"date": date_str, "x": text_x})
-
-        session_dropdown_buttons.append(
-            dict(
-                label=f"{date_str} ({len(sub)} shots)",
-                method="relayout",
-                args=[{"xaxis.range": s_range, "xaxis2.range": s_range}],
-            )
-        )
+        session_options.append({
+            "idx": i,
+            "date": date_str,
+            "label": f"{date_str} ({len(sub)} shots)",
+            "range": s_range,
+        })
 
         if i > 0:
             sep_x = start_x - 0.5
@@ -453,7 +437,6 @@ def plot_trackman_plotly(
                 col=1,
             )
 
-        # 統計サマリー
         club_stats_blocks = []
         for c_name in sub["Club-type"].unique():
             c_sub = sub[sub["Club-type"] == c_name]
@@ -569,12 +552,7 @@ def plot_trackman_plotly(
     )
 
     # --- 凡例 (D, 7i, 9i, PW の順) ---
-    club_priority = {
-        "D": 0,
-        "7i": 1,
-        "9i": 2,
-        "PW": 3,
-    }
+    club_priority = {"D": 0, "7i": 1, "9i": 2, "PW": 3}
 
     seen_labels = set()
     legend_items = []
@@ -649,7 +627,6 @@ def plot_trackman_plotly(
             )
         )
 
-    # 初期ylim: Driverが含まれる場合は260、含まれない場合は160
     has_driver_all = (df["club_norm"] == "D").any()
     initial_ymax = 260 if has_driver_all else 160
 
@@ -670,78 +647,10 @@ def plot_trackman_plotly(
         col=1,
     )
 
-    # --- ボタン ＆ ドロップダウン設定 ---
-    updatemenus = [
-        dict(
-            type="buttons",
-            direction="right",
-            x=0.01,
-            y=1.13,
-            xanchor="left",
-            yanchor="top",
-            pad=dict(r=4, t=6),
-            buttons=[
-                dict(label="<<", method="skip"),
-                dict(label="<", method="skip"),
-                dict(label=">", method="skip"),
-                dict(label=">>", method="skip"),
-                dict(label="+", method="skip"),
-                dict(label="-", method="skip"),
-            ],
-        ),
-        dict(
-            type="buttons",
-            direction="right",
-            x=0.23,
-            y=1.13,
-            xanchor="left",
-            yanchor="top",
-            pad=dict(r=4, t=6),
-            active=0,
-            buttons=[
-                dict(label="Carry", method="skip"),
-                dict(label="Total", method="skip"),
-            ],
-        ),
-        dict(
-            type="buttons",
-            direction="right",
-            x=0.38,
-            y=1.13,
-            xanchor="left",
-            yanchor="top",
-            pad=dict(r=4, t=6),
-            buttons=[
-                dict(label="Pan", method="relayout", args=["dragmode", "pan"]),
-                dict(label="Zoom", method="relayout", args=["dragmode", "zoom"]),
-                dict(
-                    label="Reset",
-                    method="relayout",
-                    args=[{"xaxis.range": initial_xlim, "xaxis2.range": initial_xlim}],
-                ),
-            ],
-        ),
-        dict(
-            type="dropdown",
-            direction="down",
-            x=0.58,
-            y=1.13,
-            xanchor="left",
-            yanchor="top",
-            pad=dict(r=6, t=6),
-            buttons=session_dropdown_buttons,
-        ),
-    ]
-
     fig.update_layout(
-        title=dict(
-            text="TrackMan All Session Analysis",
-            font=dict(size=18),
-            y=0.98,
-        ),
-        height=820,
+        autosize=True,
+        height=760,
         dragmode="pan",
-        updatemenus=updatemenus,
         template="plotly_white",
         showlegend=True,
         legend=dict(
@@ -752,10 +661,9 @@ def plot_trackman_plotly(
             bordercolor="rgba(0,0,0,0.1)",
             borderwidth=1,
         ),
-        margin=dict(t=120, b=60, l=80, r=170),
+        margin=dict(t=35, b=55, l=70, r=165),
     )
 
-    # 永続的なグローバルイベントリスナー ＆ クラブ別Max更新 ＆ 動的ylim調整スクリプト
     post_script = f"""
     (function() {{
         var sessionRanges = {json.dumps(session_ranges)};
@@ -766,18 +674,92 @@ def plot_trackman_plotly(
         var maxTraceMap = {json.dumps(max_trace_map)};
         var carryTraceIndices = {json.dumps(carry_trace_indices)};
         var totalTraceIndices = {json.dumps(total_trace_indices)};
+        var initialXlim = {json.dumps(initial_xlim)};
 
-        var currentDistMode = 'carry'; // 'carry' or 'total'
+        var currentDistMode = 'carry';
+        var lastLayoutKey = null;
 
-        function updateDropdownLabel(gd, targetRange) {{
+        function getGd() {{
+            return document.getElementsByClassName('plotly-graph-div')[0];
+        }}
+
+        // 短辺が600px未満なら縦横どちらでもスマホ判定
+        function checkIsMobile() {{
+            return Math.min(window.innerWidth, window.innerHeight) < 600;
+        }}
+
+        // --- スマホ / PC レスポンシブレイアウト自動切替 ---
+        function applyResponsiveLayout(gd) {{
+            if (!gd || !gd._fullLayout) return;
+            var isMobile = checkIsMobile();
+            var isLandscape = isMobile && (window.innerWidth > window.innerHeight);
+
+            if (isMobile) {{
+                document.body.classList.add('is-mobile');
+            }} else {{
+                document.body.classList.remove('is-mobile');
+            }}
+
+            var layoutKey = isMobile ? (isLandscape ? 'mobile-land' : 'mobile-port') : 'desktop';
+            if (lastLayoutKey === layoutKey) return;
+            lastLayoutKey = layoutKey;
+
+            if (isMobile) {{
+                var plotHeight = isLandscape ? 460 : 540;
+                Plotly.relayout(gd, {{
+                    'height': plotHeight,
+                    'margin.t': 24,
+                    'margin.b': 95,
+                    'margin.l': 42,
+                    'margin.r': 16,
+                    'legend.orientation': 'h',
+                    'legend.x': 0.0,
+                    'legend.y': -0.16,
+                    'legend.yanchor': 'top',
+                    'legend.font.size': 10,
+                    'xaxis2.title.text': 'Shot #'
+                }});
+                var cbarIndices = carryTraceIndices.concat(totalTraceIndices);
+                Plotly.restyle(gd, {{
+                    'marker.colorbar.thickness': 7,
+                    'marker.colorbar.x': 1.005,
+                    'marker.colorbar.title.text': ''
+                }}, cbarIndices);
+            }} else {{
+                Plotly.relayout(gd, {{
+                    'height': 760,
+                    'margin.t': 35,
+                    'margin.b': 55,
+                    'margin.l': 70,
+                    'margin.r': 165,
+                    'legend.orientation': 'v',
+                    'legend.x': 1.08,
+                    'legend.y': 0.5,
+                    'legend.yanchor': 'middle',
+                    'legend.font.size': 12,
+                    'xaxis2.title.text': 'Total Shot # (Horizontal Pan/Zoom Enabled)'
+                }});
+                var cbarIndices = carryTraceIndices.concat(totalTraceIndices);
+                Plotly.restyle(gd, {{
+                    'marker.colorbar.thickness': 12,
+                    'marker.colorbar.x': 1.015,
+                    'marker.colorbar.title.text': 'Ball Speed (m/s)'
+                }}, cbarIndices);
+            }}
+        }}
+
+        // --- セッション選択ドロップダウン ＆ モバイル統計カード同期 ---
+        function syncSessionUI(gd, targetRange) {{
             if (!gd || !gd._fullLayout || !gd._fullLayout.xaxis) return;
             var curX0 = targetRange ? targetRange[0] : gd._fullLayout.xaxis.range[0];
             var curX1 = targetRange ? targetRange[1] : gd._fullLayout.xaxis.range[1];
             var curSpan = curX1 - curX0;
             var curCenter = (curX0 + curX1) / 2;
 
-            var activeLabel = "All Dates";
-            if (curSpan < totalShots * 0.7) {{
+            var selectVal = "all";
+            var activeDateKey = null;
+
+            if (curSpan < totalShots * 0.7 && sessionRanges.length > 0) {{
                 var closestIdx = 0;
                 var minDiff = Infinity;
                 for (var i = 0; i < sessionRanges.length; i++) {{
@@ -788,20 +770,26 @@ def plot_trackman_plotly(
                         closestIdx = i;
                     }}
                 }}
+                selectVal = String(closestIdx);
                 if (sessionMeta[closestIdx]) {{
-                    var matched = dailyStats[sessionMeta[closestIdx].date];
-                    var shotCountMatch = matched ? matched.match(/Total (\\d+) shots/) : null;
-                    var countStr = shotCountMatch ? " (" + shotCountMatch[1] + " shots)" : "";
-                    activeLabel = sessionMeta[closestIdx].date + countStr;
+                    activeDateKey = sessionMeta[closestIdx].date;
                 }}
             }}
 
-            var menus = gd.querySelectorAll('.updatemenu-container g.updatemenu-header-group text, .updatemenu-container g.updatemenu-button text');
-            menus.forEach(function(t) {{
-                if (t.textContent.indexOf('shots') !== -1 || t.textContent.indexOf('All Dates') !== -1 || t.textContent.indexOf('202') !== -1) {{
-                    t.textContent = activeLabel;
-                }}
+            document.querySelectorAll('.tm-session-select').forEach(function(sel) {{
+                sel.value = selectVal;
             }});
+
+            var mobileStatsEl = document.getElementById('tm-mobile-stats');
+            if (mobileStatsEl) {{
+                if (activeDateKey && dailyStats[activeDateKey]) {{
+                    mobileStatsEl.innerHTML = dailyStats[activeDateKey];
+                }} else {{
+                    var latestDate = sessionMeta.length > 0 ? sessionMeta[sessionMeta.length - 1].date : null;
+                    var hint = "<div style='font-size:11px; color:#546e7a; margin-bottom:6px;'>💡 <b>&lt; &gt;</b> や日付プルダウンで各セッション詳細を表示</div>";
+                    mobileStatsEl.innerHTML = hint + (latestDate && dailyStats[latestDate] ? dailyStats[latestDate] : "");
+                }}
+            }}
         }}
 
         // --- D, 7i, 9i それぞれの画面内最大値を更新 ＋ Driver有無によるylim自動調整 ---
@@ -837,7 +825,6 @@ def plot_trackman_plotly(
                 }}
             }}
 
-            // Driverが画面内に含まれないときは ylim max を 160 に、含まれるときは 260 に調整
             var targetYMax = hasDriverInView ? 260 : 160;
             var currentYRange = gd._fullLayout.yaxis ? gd._fullLayout.yaxis.range : null;
             if (!currentYRange || Math.abs(currentYRange[1] - targetYMax) > 0.5) {{
@@ -868,9 +855,71 @@ def plot_trackman_plotly(
             }});
         }}
 
-        function switchDistanceMode(gd, mode) {{
+        // --- グローバル操作関数 ---
+        window.tmNav = function(action) {{
+            var gd = getGd();
+            if (!gd || !gd._fullLayout || !gd._fullLayout.xaxis) return;
+
+            var curX = gd._fullLayout.xaxis.range;
+            var curCenter = (curX[0] + curX[1]) / 2;
+            var curSpan = curX[1] - curX[0];
+            var isDefault = (curSpan >= totalShots * 0.7);
+
+            var closestIdx = 0;
+            var minDiff = Infinity;
+            for (var i = 0; i < sessionRanges.length; i++) {{
+                var sCenter = (sessionRanges[i][0] + sessionRanges[i][1]) / 2;
+                var diff = Math.abs(curCenter - sCenter);
+                if (diff < minDiff) {{
+                    minDiff = diff;
+                    closestIdx = i;
+                }}
+            }}
+
+            var target = null;
+            if (action === 'first') {{
+                target = sessionRanges[0];
+            }} else if (action === 'last') {{
+                target = sessionRanges[sessionRanges.length - 1];
+            }} else if (action === 'next') {{
+                target = isDefault ? sessionRanges[0] : sessionRanges[Math.min(sessionRanges.length - 1, closestIdx + 1)];
+            }} else if (action === 'prev') {{
+                target = isDefault ? sessionRanges[sessionRanges.length - 1] : sessionRanges[Math.max(0, closestIdx - 1)];
+            }} else if (action === 'zoom_in') {{
+                var newSpan = Math.max(4, curSpan / 2);
+                target = [curCenter - newSpan / 2, curCenter + newSpan / 2];
+            }} else if (action === 'zoom_out') {{
+                var newSpan = curSpan * 2;
+                target = (newSpan >= totalShots) ? initialXlim : [Math.max(0, curCenter - newSpan / 2), Math.min(totalShots, curCenter + newSpan / 2)];
+            }} else if (action === 'reset') {{
+                target = initialXlim;
+            }}
+
+            if (target) {{
+                Plotly.relayout(gd, {{
+                    'xaxis.range': target,
+                    'xaxis2.range': target
+                }}).then(function() {{
+                    syncSessionUI(gd, target);
+                    updateVisibleMaxDist(gd, target);
+                }});
+            }}
+        }};
+
+        window.tmSwitchMode = function(mode) {{
             if (mode === currentDistMode) return;
             currentDistMode = mode;
+
+            document.querySelectorAll('.tm-mode-btn').forEach(function(btn) {{
+                if (btn.dataset.mode === mode) {{
+                    btn.classList.add('active');
+                }} else {{
+                    btn.classList.remove('active');
+                }}
+            }});
+
+            var gd = getGd();
+            if (!gd) return;
 
             var showCarry = (mode === 'carry');
             var yTitle = showCarry ? "Carry (yds)" : "Total (yds)";
@@ -889,8 +938,38 @@ def plot_trackman_plotly(
             .then(function() {{
                 updateVisibleMaxDist(gd);
             }});
-        }}
+        }};
 
+        window.tmSetDragMode = function(dmode) {{
+            document.querySelectorAll('.tm-drag-btn').forEach(function(btn) {{
+                if (btn.dataset.drag === dmode) {{
+                    btn.classList.add('active');
+                }} else {{
+                    btn.classList.remove('active');
+                }}
+            }});
+            var gd = getGd();
+            if (gd) {{
+                Plotly.relayout(gd, {{ 'dragmode': dmode }});
+            }}
+        }};
+
+        window.tmSelectSession = function(val) {{
+            var gd = getGd();
+            if (!gd) return;
+            var target = (val === 'all') ? initialXlim : sessionRanges[parseInt(val, 10)];
+            if (target) {{
+                Plotly.relayout(gd, {{
+                    'xaxis.range': target,
+                    'xaxis2.range': target
+                }}).then(function() {{
+                    syncSessionUI(gd, target);
+                    updateVisibleMaxDist(gd, target);
+                }});
+            }}
+        }};
+
+        // PC用ホバーツールチップ（3秒遅延）
         var tooltip = document.createElement('div');
         tooltip.id = 'tm-date-tooltip';
         tooltip.style.position = 'fixed';
@@ -931,10 +1010,11 @@ def plot_trackman_plotly(
         }}
 
         document.addEventListener('mousemove', function(e) {{
+            if (checkIsMobile()) return;
             lastMouseX = e.clientX;
             lastMouseY = e.clientY;
 
-            var gd = document.getElementsByClassName('plotly-graph-div')[0];
+            var gd = getGd();
             if (!gd || !gd._fullLayout || !gd._fullLayout.xaxis) return;
 
             var rect = gd.getBoundingClientRect();
@@ -968,16 +1048,13 @@ def plot_trackman_plotly(
             }}
 
             if (matchedDate && dailyStats[matchedDate]) {{
-                // すでに表示中の日付と同じなら位置だけ追従
                 if (activeDate === matchedDate && tooltip.style.display === 'block') {{
                     positionTooltip(e.clientX, e.clientY);
                     return;
                 }}
-                // すでに同じ日付の5秒カウントダウン中ならタイマー維持
                 if (pendingDate === matchedDate && hoverTimer !== null) {{
                     return;
                 }}
-                // 別の日付に移った場合はリセットして新しく5秒タイマー開始
                 hideSessionTooltip();
                 pendingDate = matchedDate;
                 hoverTimer = setTimeout(function() {{
@@ -994,103 +1071,241 @@ def plot_trackman_plotly(
             }}
         }});
 
-        document.addEventListener('click', function(e) {{
-            var item = e.target.closest('g.updatemenu-item-group, g.updatemenu-button, .updatemenu-button');
-            if (!item) return;
-            var textEl = item.querySelector('text') || item;
-            var txt = (textEl.textContent || '').trim();
-
-            var gd = document.getElementsByClassName('plotly-graph-div')[0];
-            if (!gd || !gd._fullLayout || !gd._fullLayout.xaxis) return;
-
-            if (txt === 'Carry' || txt === 'Total') {{
-                e.preventDefault();
-                e.stopPropagation();
-                switchDistanceMode(gd, txt.toLowerCase());
-                return;
-            }}
-
-            if (['<<', '<', '>', '>>', '+', '-'].indexOf(txt) === -1) return;
-
-            e.preventDefault();
-            e.stopPropagation();
-
-            var curX = gd._fullLayout.xaxis.range;
-            var curCenter = (curX[0] + curX[1]) / 2;
-            var curSpan = curX[1] - curX[0];
-            var isDefault = (curSpan >= totalShots * 0.7);
-
-            var closestIdx = 0;
-            var minDiff = Infinity;
-            for (var i = 0; i < sessionRanges.length; i++) {{
-                var sCenter = (sessionRanges[i][0] + sessionRanges[i][1]) / 2;
-                var diff = Math.abs(curCenter - sCenter);
-                if (diff < minDiff) {{
-                    minDiff = diff;
-                    closestIdx = i;
-                }}
-            }}
-
-            var target = null;
-
-            if (txt === '<<') {{
-                target = sessionRanges[0];
-            }} else if (txt === '>>') {{
-                target = sessionRanges[sessionRanges.length - 1];
-            }} else if (txt === '>') {{
-                if (isDefault) {{
-                    target = sessionRanges[0];
-                }} else {{
-                    var nextIdx = Math.min(sessionRanges.length - 1, closestIdx + 1);
-                    target = sessionRanges[nextIdx];
-                }}
-            }} else if (txt === '<') {{
-                if (isDefault) {{
-                    target = sessionRanges[sessionRanges.length - 1];
-                }} else {{
-                    var prevIdx = Math.max(0, closestIdx - 1);
-                    target = sessionRanges[prevIdx];
-                }}
-            }} else if (txt === '+') {{
-                var newSpan = Math.max(4, curSpan / 2);
-                target = [curCenter - newSpan / 2, curCenter + newSpan / 2];
-            }} else if (txt === '-') {{
-                var newSpan = curSpan * 2;
-                if (newSpan >= totalShots) {{
-                    target = [0, totalShots];
-                }} else {{
-                    target = [Math.max(0, curCenter - newSpan / 2), Math.min(totalShots, curCenter + newSpan / 2)];
-                }}
-            }}
-
-            if (target) {{
-                Plotly.relayout(gd, {{
-                    'xaxis.range': target,
-                    'xaxis2.range': target
-                }}).then(function() {{
-                    updateDropdownLabel(gd, target);
-                    updateVisibleMaxDist(gd, target);
-                }});
-            }}
-        }}, true);
+        if (checkIsMobile()) {{
+            document.body.classList.add('is-mobile');
+        }}
 
         window.addEventListener('load', function() {{
-            var gd = document.getElementsByClassName('plotly-graph-div')[0];
-            if (gd && gd.on) {{
-                var relayoutTimer = null;
-                gd.on('plotly_relayout', function(eventdata) {{
-                    clearTimeout(relayoutTimer);
-                    relayoutTimer = setTimeout(function() {{
-                        updateDropdownLabel(gd);
-                        updateVisibleMaxDist(gd);
-                    }}, 60);
-                }});
+            var gd = getGd();
+            if (gd) {{
+                applyResponsiveLayout(gd);
+                syncSessionUI(gd);
+
+                if (gd.on) {{
+                    var relayoutTimer = null;
+                    gd.on('plotly_relayout', function(eventdata) {{
+                        clearTimeout(relayoutTimer);
+                        relayoutTimer = setTimeout(function() {{
+                            syncSessionUI(gd);
+                            updateVisibleMaxDist(gd);
+                        }}, 60);
+                    }});
+                }}
             }}
         }});
+
+        var resizeTimer = null;
+        window.addEventListener('resize', function() {{
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(function() {{
+                var gd = getGd();
+                if (gd) {{
+                    applyResponsiveLayout(gd);
+                    Plotly.Plots.resize(gd);
+                }}
+            }}, 150);
+        }});
+
+        window.addEventListener('orientationchange', function() {{
+            setTimeout(function() {{
+                var gd = getGd();
+                if (gd) {{
+                    applyResponsiveLayout(gd);
+                    Plotly.Plots.resize(gd);
+                }}
+            }}, 100);
+        }});
+
+        var mq = window.matchMedia('(max-width: 599px), (max-height: 599px)');
+        if (mq && mq.addEventListener) {{
+            mq.addEventListener('change', function() {{
+                var gd = getGd();
+                if (gd) {{
+                    applyResponsiveLayout(gd);
+                    Plotly.Plots.resize(gd);
+                }}
+            }});
+        }}
     }})();
     """
 
-    return fig, post_script
+    return fig, post_script, session_options
+
+
+def build_toolbar_html(session_options):
+    """最上部に隙間なく並ぶレスポンシブ操作バーのHTMLを生成"""
+    opts_html = ['<option value="all">All Dates</option>']
+    for opt in session_options:
+        opts_html.append(f'<option value="{opt["idx"]}">{opt["label"]}</option>')
+    options_str = "\n".join(opts_html)
+
+    return f"""
+    <div class="tm-toolbar">
+      <div class="tm-btn-group">
+        <button type="button" class="tm-btn" onclick="tmNav('first')" title="First Session">&lt;&lt;</button>
+        <button type="button" class="tm-btn" onclick="tmNav('prev')" title="Previous Session">&lt;</button>
+        <button type="button" class="tm-btn" onclick="tmNav('next')" title="Next Session">&gt;</button>
+        <button type="button" class="tm-btn" onclick="tmNav('last')" title="Latest Session">&gt;&gt;</button>
+        <button type="button" class="tm-btn" onclick="tmNav('zoom_in')" title="Zoom In">+</button>
+        <button type="button" class="tm-btn" onclick="tmNav('zoom_out')" title="Zoom Out">-</button>
+        <button type="button" class="tm-btn" onclick="tmNav('reset')" title="Reset View">Reset</button>
+      </div>
+      <div class="tm-btn-group">
+        <button type="button" class="tm-btn tm-mode-btn active" data-mode="carry" onclick="tmSwitchMode('carry')">Carry</button>
+        <button type="button" class="tm-btn tm-mode-btn" data-mode="total" onclick="tmSwitchMode('total')">Total</button>
+      </div>
+      <div class="tm-btn-group tm-desktop-only">
+        <button type="button" class="tm-btn tm-drag-btn active" data-drag="pan" onclick="tmSetDragMode('pan')">Pan</button>
+        <button type="button" class="tm-btn tm-drag-btn" data-drag="zoom" onclick="tmSetDragMode('zoom')">Zoom</button>
+      </div>
+      <select class="tm-session-select" onchange="tmSelectSession(this.value)">
+        {options_str}
+      </select>
+    </div>
+    """
+
+
+def export_responsive_html(fig, post_js, session_options, output_path="index.html"):
+    """PC & スマホ最適化済み HTML を出力"""
+    plot_div = fig.to_html(
+        full_html=False,
+        include_plotlyjs="cdn",
+        post_script=post_js,
+        config={"responsive": True, "displayModeBar": False},
+    )
+
+    top_toolbar = build_toolbar_html(session_options)
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <title>TrackMan All Session Analysis</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      padding: 0;
+      background-color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", sans-serif;
+      overflow-x: hidden;
+    }}
+    #chart-wrapper {{
+      width: 100%;
+      max-width: 1440px;
+      margin: 0 auto;
+    }}
+    .tm-header-title {{
+      margin: 10px 16px 4px 16px;
+      font-size: 18px;
+      font-weight: 700;
+      color: #1e293b;
+      text-align: center;
+    }}
+    /* 最上部に隙間なく並ぶスティッキー操作バー */
+    .tm-toolbar {{
+      position: sticky;
+      top: 0;
+      z-index: 999;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      background: #f8fafc;
+      border-bottom: 1px solid #cbd5e1;
+    }}
+    .tm-btn-group {{
+      display: inline-flex;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      overflow: hidden;
+      background: #ffffff;
+    }}
+    .tm-btn {{
+      appearance: none;
+      border: none;
+      border-right: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #1e293b;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 8px;
+      margin: 0;
+      cursor: pointer;
+      line-height: 1.2;
+      touch-action: manipulation;
+    }}
+    .tm-btn:last-child {{
+      border-right: none;
+    }}
+    .tm-btn:active {{
+      background: #e2e8f0;
+    }}
+    .tm-btn.active {{
+      background: #1e293b;
+      color: #ffffff;
+    }}
+    .tm-session-select {{
+      height: 28px;
+      padding: 2px 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #1e293b;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      max-width: 175px;
+    }}
+    #tm-mobile-stats {{
+      display: none;
+      margin: 8px 10px 16px 10px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+    }}
+
+    /* スマホ判定（縦幅または横幅のいずれかが 600px 未満なら縦横両対応で即時適用） */
+    @media (max-width: 599px), (max-height: 599px) {{
+      .tm-header-title {{
+        display: none !important;
+      }}
+      .tm-desktop-only {{
+        display: none !important;
+      }}
+      .tm-toolbar {{
+        padding: 3px 4px;
+        gap: 3px;
+      }}
+      .tm-btn {{
+        font-size: 11px;
+        padding: 5px 6px;
+      }}
+      .tm-session-select {{
+        font-size: 11px;
+        height: 26px;
+        max-width: 145px;
+      }}
+      #tm-mobile-stats {{
+        display: block;
+      }}
+    }}
+  </style>
+</head>
+<body>
+  <div id="chart-wrapper">
+    <div class="tm-header-title">TrackMan All Session Analysis</div>
+    {top_toolbar}
+    {plot_div}
+    <div id="tm-mobile-stats"></div>
+  </div>
+</body>
+</html>
+"""
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(html_doc)
 
 
 if __name__ == "__main__":
@@ -1100,9 +1315,9 @@ if __name__ == "__main__":
     )
 
     if not df_all.empty:
-        fig, post_js = plot_trackman_plotly(df_all)
+        fig, post_js, sess_opts = plot_trackman_plotly(df_all)
         html_file = "index.html"
-        fig.write_html(html_file, post_script=post_js)
+        export_responsive_html(fig, post_js, sess_opts, html_file)
         print(f"Saved to {html_file}")
 
         if platform.system() == "Darwin":
