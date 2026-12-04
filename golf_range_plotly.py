@@ -593,8 +593,8 @@ def build_trackman_figures(
             var isMobile = checkIsMobile();
             var isLandscape = isMobile && (window.innerWidth > window.innerHeight);
 
-            var topH = isMobile ? (isLandscape ? 185 : 230) : 330;
-            var botH = isMobile ? (isLandscape ? 180 : 225) : 320;
+            var topH = isMobile ? (isLandscape ? 185 : 340) : 330;
+            var botH = isMobile ? (isLandscape ? 180 : 330) : 320;
             var leftM = isMobile ? 44 : 58;
 
             Plotly.relayout(topGd, {{
@@ -1295,11 +1295,11 @@ def export_responsive_html(fig_top, fig_bot, post_js, session_options, output_pa
     @media (max-width: 599px) {{
       #plot-top > div,
       #plot-top .plotly-graph-div {{
-        height: 230px !important;
+        height: 340px !important;
       }}
       #plot-bot > div,
       #plot-bot .plotly-graph-div {{
-        height: 225px !important;
+        height: 330px !important;
       }}
     }}
     @media (min-width: 600px) and (max-height: 599px) {{
