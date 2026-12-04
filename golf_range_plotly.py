@@ -501,47 +501,55 @@ def build_trackman_figures(
     fig_top.update_layout(
         title=dict(
             text="Carry & Peak Height",
-            font=dict(size=14, color="#1e293b"),
+            font=dict(size=13, color="#1e293b"),
             x=0.5,
             xanchor="center",
-            y=0.96,
+            y=0.97,
         ),
-        xaxis=dict(range=initial_xlim, showticklabels=False, zeroline=False),
+        xaxis=dict(
+            range=initial_xlim,
+            showticklabels=False,
+            zeroline=False,
+            automargin=False,
+        ),
         yaxis=dict(
             title=dict(text="Carry (yds)", font=dict(size=12)),
             range=[0, initial_ymax],
             fixedrange=True,
-        ),
-        height=340,
-        dragmode="pan",
-        template="plotly_white",
-        showlegend=False,
-        margin=dict(t=32, b=8, l=52, r=14),
-    )
-
-    fig_bot.update_layout(
-        title=dict(
-            text="Horiz. Launch Angle & Launch Angle",
-            font=dict(size=14, color="#1e293b"),
-            x=0.5,
-            xanchor="center",
-            y=0.96,
-        ),
-        xaxis=dict(
-            title=dict(text="Shot #", font=dict(size=12)),
-            range=initial_xlim,
-            zeroline=False,
-        ),
-        yaxis=dict(
-            title=dict(text="Horiz. Angle (°)", font=dict(size=12)),
-            range=[-35, 35],
-            fixedrange=True,
+            automargin=False,
         ),
         height=320,
         dragmode="pan",
         template="plotly_white",
         showlegend=False,
-        margin=dict(t=32, b=40, l=52, r=14),
+        margin=dict(t=26, b=4, l=52, r=14),
+    )
+
+    fig_bot.update_layout(
+        title=dict(
+            text="Horiz. Launch Angle & Launch Angle",
+            font=dict(size=13, color="#1e293b"),
+            x=0.5,
+            xanchor="center",
+            y=0.97,
+        ),
+        xaxis=dict(
+            title=dict(text="Shot #", font=dict(size=12)),
+            range=initial_xlim,
+            zeroline=False,
+            automargin=False,
+        ),
+        yaxis=dict(
+            title=dict(text="Horiz. Angle (°)", font=dict(size=12)),
+            range=[-35, 35],
+            fixedrange=True,
+            automargin=False,
+        ),
+        height=310,
+        dragmode="pan",
+        template="plotly_white",
+        showlegend=False,
+        margin=dict(t=24, b=36, l=52, r=14),
     )
 
     post_script = f"""
@@ -585,21 +593,19 @@ def build_trackman_figures(
             var isMobile = checkIsMobile();
             var isLandscape = isMobile && (window.innerWidth > window.innerHeight);
 
-            var topH = isMobile ? (isLandscape ? 230 : 270) : 360;
-            var botH = isMobile ? (isLandscape ? 210 : 250) : 340;
+            var topH = isMobile ? (isLandscape ? 185 : 230) : 330;
+            var botH = isMobile ? (isLandscape ? 180 : 225) : 320;
             var leftM = isMobile ? 44 : 58;
 
             Plotly.relayout(topGd, {{
                 width: w,
                 height: topH,
-                'margin.l': leftM,
-                'margin.r': 14
+                margin: {{ t: 24, b: 4, l: leftM, r: 14 }}
             }});
             Plotly.relayout(botGd, {{
                 width: w,
                 height: botH,
-                'margin.l': leftM,
-                'margin.r': 14
+                margin: {{ t: 22, b: 34, l: leftM, r: 14 }}
             }});
         }}
 
@@ -950,6 +956,7 @@ def build_trackman_figures(
                 if (topGd && topGd._fullLayout && botGd && botGd._fullLayout) {{
                     clearInterval(timer);
                     fitPlotsToWidth();
+                    setTimeout(fitPlotsToWidth, 400);
                     syncSessionUI();
                     updateVisibleMaxDist();
                     attachSyncListeners(topGd, botGd);
@@ -958,7 +965,7 @@ def build_trackman_figures(
                 }}
             }}, 50);
         }}
-
+        
         if (document.readyState === 'complete') {{
             initWhenReady();
         }} else {{
@@ -1196,9 +1203,19 @@ def export_responsive_html(fig_top, fig_bot, post_js, session_options, output_pa
       border-radius: 8px;
     }}
 
+    /* スマホ共通（縦・横ともにタイトル非表示・Pan/Zoom非表示・下部統計表示） */
     @media (max-width: 599px), (max-height: 599px) {{
       .tm-header-title {{ display: none !important; }}
       .tm-desktop-only {{ display: none !important; }}
+      .tm-legend-bar {{
+        margin: 4px 6px 8px 6px;
+        padding: 6px 10px;
+      }}
+      #tm-mobile-stats {{ display: block; }}
+    }}
+
+    /* 1. スマホ縦持ち（幅 < 600px）：指先で押しやすい大型2段均等レイアウト */
+    @media (max-width: 599px) {{
       .tm-toolbar {{
         flex-direction: column;
         align-items: stretch;
@@ -1229,11 +1246,71 @@ def export_responsive_html(fig_top, fig_bot, post_js, session_options, output_pa
         align-items: center;
         justify-content: center;
       }}
-      .tm-legend-bar {{
-        margin: 4px 6px 8px 6px;
-        padding: 6px 10px;
+    }}
+
+    /* 2. スマホ横持ち（幅 >= 600px かつ 高さ < 600px）：1行に集約して縦幅を最大化 */
+    @media (min-width: 600px) and (max-height: 599px) {{
+      .tm-toolbar {{
+        flex-direction: row;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 6px;
       }}
-      #tm-mobile-stats {{ display: block; }}
+      .tm-row {{
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }}
+      .tm-row-1 {{ flex: 5; }}
+      .tm-row-2 {{ flex: 6; }}
+      .tm-nav-group {{ flex: 3; display: flex; }}
+      .tm-mode-group {{ flex: 2; display: flex; }}
+      .tm-zoom-group {{ flex: 3; display: flex; }}
+      .tm-session-select {{
+        flex: 3;
+        height: 32px;
+        font-size: 12px;
+        padding: 0 6px;
+        min-width: 0;
+      }}
+      .tm-btn {{
+        flex: 1;
+        height: 32px;
+        font-size: 12px;
+        padding: 0 4px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }}
+    }}
+    #plot-top > div,
+    #plot-top .plotly-graph-div {{
+      height: 330px !important;
+    }}
+    #plot-bot > div,
+    #plot-bot .plotly-graph-div {{
+      height: 320px !important;
+    }}
+    @media (max-width: 599px) {{
+      #plot-top > div,
+      #plot-top .plotly-graph-div {{
+        height: 230px !important;
+      }}
+      #plot-bot > div,
+      #plot-bot .plotly-graph-div {{
+        height: 225px !important;
+      }}
+    }}
+    @media (min-width: 600px) and (max-height: 599px) {{
+      #plot-top > div,
+      #plot-top .plotly-graph-div {{
+        height: 185px !important;
+      }}
+      #plot-bot > div,
+      #plot-bot .plotly-graph-div {{
+        height: 180px !important;
+      }}
     }}
   </style>
 </head>
