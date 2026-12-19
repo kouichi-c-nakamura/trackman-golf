@@ -210,10 +210,14 @@ def build_trackman_figures(
 
     carry_trace_indices = []
     total_trace_indices = []
+    carry_trace_map = {}
+    total_trace_map = {}
+    horiz_trace_map = {}
 
     for club in unique_clubs:
         sub = df[df["Club-type"] == club]
         sym = get_club_symbol(club)
+        c_norm = normalize_club_label(club)
 
         # 上段A: Carry
         fig_top.add_trace(
@@ -239,7 +243,9 @@ def build_trackman_figures(
                 name=f"Carry_{club}",
             )
         )
-        carry_trace_indices.append(len(fig_top.data) - 1)
+        c_idx = len(fig_top.data) - 1
+        carry_trace_indices.append(c_idx)
+        carry_trace_map.setdefault(c_norm, []).append(c_idx)
 
         # 上段B: Total
         fig_top.add_trace(
@@ -265,7 +271,9 @@ def build_trackman_figures(
                 name=f"Total_{club}",
             )
         )
-        total_trace_indices.append(len(fig_top.data) - 1)
+        t_idx = len(fig_top.data) - 1
+        total_trace_indices.append(t_idx)
+        total_trace_map.setdefault(c_norm, []).append(t_idx)
 
         # 下段: 左右打出角
         fig_bot.add_trace(
@@ -291,6 +299,8 @@ def build_trackman_figures(
                 name=f"Horiz_{club}",
             )
         )
+        h_idx = len(fig_bot.data) - 1
+        horiz_trace_map.setdefault(c_norm, []).append(h_idx)
 
     # --- クラブ別 Max ハイライトトレース (D, 7i, 9i / PW除外) ---
     max_target_clubs = [
@@ -308,7 +318,11 @@ def build_trackman_figures(
         init_vis = False
         init_txt = ""
 
-        if not c_sub.empty and "キャリー (yds)" in c_sub.columns and not c_sub["キャリー (yds)"].dropna().empty:
+        if (
+            not c_sub.empty
+            and "キャリー (yds)" in c_sub.columns
+            and not c_sub["キャリー (yds)"].dropna().empty
+        ):
             m_idx = c_sub["キャリー (yds)"].idxmax()
             init_y = float(c_sub.loc[m_idx, "キャリー (yds)"])
             init_x = int(c_sub.loc[m_idx, "global_shot_no"])
@@ -347,6 +361,14 @@ def build_trackman_figures(
             "carry": float(c_val) if pd.notna(c_val) else None,
             "total": float(t_val) if pd.notna(t_val) else None,
         })
+
+    # 全期間最大値（Carry / Total それぞれ見切れ防止用に算出）
+    carry_series = df["キャリー (yds)"].dropna()
+    total_series = df["トータル (yds)"].dropna()
+    all_time_max_carry = float(carry_series.max()) if not carry_series.empty else 160.0
+    all_time_max_total = (
+        float(total_series.max()) if not total_series.empty else all_time_max_carry
+    )
 
     # 中心線 (0度)
     fig_bot.add_hline(
@@ -495,8 +517,9 @@ def build_trackman_figures(
         align="left",
     )
 
-    has_driver_all = (df["club_norm"] == "D").any()
-    initial_ymax = 260 if has_driver_all else 160
+    # 初期ylimは全期間 Carry 最大値以上に余裕を持たせる（20yds切り上げ）
+    padded_init = max(all_time_max_carry * 1.12, all_time_max_carry + 15)
+    initial_ymax = int(np.ceil(padded_init / 20.0) * 20)
 
     fig_top.update_layout(
         title=dict(
@@ -562,9 +585,15 @@ def build_trackman_figures(
         var maxTraceMap = {json.dumps(max_trace_map)};
         var carryTraceIndices = {json.dumps(carry_trace_indices)};
         var totalTraceIndices = {json.dumps(total_trace_indices)};
+        var carryTraceMap = {json.dumps(carry_trace_map)};
+        var totalTraceMap = {json.dumps(total_trace_map)};
+        var horizTraceMap = {json.dumps(horiz_trace_map)};
+        var allTimeMaxCarry = {all_time_max_carry};
+        var allTimeMaxTotal = {all_time_max_total};
         var initialXlim = {json.dumps(initial_xlim)};
 
         var currentDistMode = 'carry';
+        var hiddenClubs = {{}};
         var isSyncing = false;
 
         function getTopGd() {{
@@ -578,6 +607,17 @@ def build_trackman_figures(
 
         function checkIsMobile() {{
             return Math.min(window.innerWidth, window.innerHeight) < 600;
+        }}
+
+        function calcYMax(modeKey, visibleMaxVal) {{
+            var baseAll = (modeKey === 'total') ? allTimeMaxTotal : allTimeMaxCarry;
+            var candidate = Math.max(baseAll || 0, visibleMaxVal || 0);
+            if (!isFinite(candidate) || candidate <= 0) {{
+                return 160;
+            }}
+            // 全期間最大値以上に余裕を持たせ、20yds単位で切り上げ
+            var padded = Math.max(candidate * 1.12, candidate + 15);
+            return Math.ceil(padded / 20) * 20;
         }}
 
         // 2つの独立したグラフをコンテナ幅にフィットさせる（ドメイン崩壊ゼロ）
@@ -668,15 +708,16 @@ def build_trackman_figures(
                 '7i': {{ val: -Infinity, shot: null }},
                 '9i': {{ val: -Infinity, shot: null }}
             }};
-            var hasDriverInView = false;
+            var visibleMaxVal = 0;
 
             for (var i = 0; i < shotDistList.length; i++) {{
                 var s = shotDistList[i];
                 if (s.x >= curX0 && s.x <= curX1) {{
-                    if (s.club === 'D') hasDriverInView = true;
-                    if (bestByClub.hasOwnProperty(s.club)) {{
-                        var val = s[modeKey];
-                        if (val !== null && val !== undefined && !isNaN(val) && val > bestByClub[s.club].val) {{
+                    if (hiddenClubs[s.club]) continue;
+                    var val = s[modeKey];
+                    if (val !== null && val !== undefined && !isNaN(val)) {{
+                        if (val > visibleMaxVal) visibleMaxVal = val;
+                        if (bestByClub.hasOwnProperty(s.club) && val > bestByClub[s.club].val) {{
                             bestByClub[s.club].val = val;
                             bestByClub[s.club].shot = s;
                         }}
@@ -684,7 +725,7 @@ def build_trackman_figures(
                 }}
             }}
 
-            var targetYMax = hasDriverInView ? 260 : 160;
+            var targetYMax = calcYMax(modeKey, visibleMaxVal);
             var currentYRange = topGd._fullLayout.yaxis ? topGd._fullLayout.yaxis.range : null;
             if (!currentYRange || Math.abs(currentYRange[1] - targetYMax) > 0.5) {{
                 Plotly.relayout(topGd, {{ 'yaxis.range': [0, targetYMax] }});
@@ -693,6 +734,10 @@ def build_trackman_figures(
             targetClubs.forEach(function(clubKey) {{
                 var traceIdx = maxTraceMap[clubKey];
                 if (traceIdx === undefined) return;
+                if (hiddenClubs[clubKey]) {{
+                    Plotly.restyle(topGd, {{ 'visible': false }}, [traceIdx]);
+                    return;
+                }}
                 var best = bestByClub[clubKey];
                 if (best.shot && best.val > -Infinity) {{
                     var labelText = isDefault ?
@@ -768,6 +813,44 @@ def build_trackman_figures(
             if (target) setBothXRange(target);
         }};
 
+        window.tmToggleClub = function(clubKey) {{
+            hiddenClubs[clubKey] = !hiddenClubs[clubKey];
+            var isHidden = !!hiddenClubs[clubKey];
+
+            document.querySelectorAll('.tm-club-toggle').forEach(function(btn) {{
+                if (btn.dataset.club === clubKey) {{
+                    btn.classList.toggle('active', !isHidden);
+                    btn.setAttribute('aria-pressed', String(!isHidden));
+                }}
+            }});
+
+            var topGd = getTopGd();
+            var botGd = getBotGd();
+            var showCarry = (currentDistMode === 'carry');
+
+            if (topGd) {{
+                var cIndices = carryTraceMap[clubKey] || [];
+                var tIndices = totalTraceMap[clubKey] || [];
+                if (cIndices.length) {{
+                    Plotly.restyle(topGd, {{ 'visible': isHidden ? false : showCarry }}, cIndices);
+                }}
+                if (tIndices.length) {{
+                    Plotly.restyle(topGd, {{ 'visible': isHidden ? false : !showCarry }}, tIndices);
+                }}
+                var mIdx = maxTraceMap[clubKey];
+                if (mIdx !== undefined && isHidden) {{
+                    Plotly.restyle(topGd, {{ 'visible': false }}, [mIdx]);
+                }}
+            }}
+            if (botGd) {{
+                var hIndices = horizTraceMap[clubKey] || [];
+                if (hIndices.length) {{
+                    Plotly.restyle(botGd, {{ 'visible': !isHidden }}, hIndices);
+                }}
+            }}
+            updateVisibleMaxDist();
+        }};
+
         window.tmSwitchMode = function(mode) {{
             if (mode === currentDistMode) return;
             currentDistMode = mode;
@@ -784,10 +867,20 @@ def build_trackman_figures(
             var yTitle = showCarry ? "Carry (yds)" : "Total (yds)";
             var subTitle = showCarry ? "Carry & Peak Height" : "Total & Peak Height";
 
-            Plotly.restyle(topGd, {{ 'visible': showCarry }}, carryTraceIndices)
-            .then(function() {{
-                return Plotly.restyle(topGd, {{ 'visible': !showCarry }}, totalTraceIndices);
-            }})
+            var promises = [];
+            Object.keys(carryTraceMap).forEach(function(cKey) {{
+                var isHidden = !!hiddenClubs[cKey];
+                var cIdxList = carryTraceMap[cKey] || [];
+                var tIdxList = totalTraceMap[cKey] || [];
+                if (cIdxList.length) {{
+                    promises.push(Plotly.restyle(topGd, {{ 'visible': isHidden ? false : showCarry }}, cIdxList));
+                }}
+                if (tIdxList.length) {{
+                    promises.push(Plotly.restyle(topGd, {{ 'visible': isHidden ? false : !showCarry }}, tIdxList));
+                }}
+            }});
+
+            Promise.all(promises)
             .then(function() {{
                 return Plotly.relayout(topGd, {{
                     'yaxis.title.text': yTitle,
@@ -965,7 +1058,7 @@ def build_trackman_figures(
                 }}
             }}, 50);
         }}
-        
+
         if (document.readyState === 'complete') {{
             initWhenReady();
         }} else {{
@@ -1026,7 +1119,7 @@ def build_toolbar_html(session_options):
 
 
 def export_responsive_html(fig_top, fig_bot, post_js, session_options, output_path="index.html"):
-    """2つの独立した Plotly 図と純HTML/CSS凡例・カラーバーを備えたページを出力"""
+    """2つの独立した Plotly 図と純HTML/CSS凡例トグル・カラーバーを備えたページを出力"""
     top_div = fig_top.to_html(
         full_html=False,
         include_plotlyjs="cdn",
@@ -1120,7 +1213,7 @@ def export_responsive_html(fig_top, fig_bot, post_js, session_options, output_pa
       border-radius: 6px;
     }}
 
-    /* 純HTML/CSS 凡例 & Turboカラーバー（Plotly SVGに干渉しない） */
+    /* 純HTML/CSS 凡例トグル & Turboカラーバー（Plotly SVGに干渉しない） */
     .tm-legend-bar {{
       display: flex;
       flex-wrap: wrap;
@@ -1137,14 +1230,31 @@ def export_responsive_html(fig_top, fig_bot, post_js, session_options, output_pa
     }}
     .tm-club-legend {{
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
+      gap: 8px;
       font-weight: 600;
     }}
-    .tm-club-item {{
+    .tm-club-toggle {{
+      appearance: none;
       display: inline-flex;
       align-items: center;
-      gap: 4px;
+      gap: 5px;
+      padding: 4px 9px;
+      border: 1px solid #cbd5e1;
+      border-radius: 999px;
+      background: #ffffff;
+      color: #1e293b;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: opacity 0.15s ease, background-color 0.15s ease;
+    }}
+    .tm-club-toggle:not(.active) {{
+      opacity: 0.42;
+      background: #e2e8f0;
+      text-decoration: line-through;
     }}
     .tm-sym-sq {{
       display: inline-block; width: 10px; height: 10px; border: 1.5px solid navy;
@@ -1284,9 +1394,13 @@ def export_responsive_html(fig_top, fig_bot, post_js, session_options, output_pa
         justify-content: center;
       }}
     }}
+
     #plot-top > div,
     #plot-top .plotly-graph-div {{
       height: 330px !important;
+    }}
+    #plot-bot {{
+      margin-top: -8px;
     }}
     #plot-bot > div,
     #plot-bot .plotly-graph-div {{
@@ -1321,12 +1435,12 @@ def export_responsive_html(fig_top, fig_bot, post_js, session_options, output_pa
     <div id="plot-top">{top_div}</div>
     <div id="plot-bot">{bot_div}</div>
     <div class="tm-legend-bar">
-      <div class="tm-club-legend">
-        <span class="tm-club-item"><span class="tm-sym-sq"></span>D</span>
-        <span class="tm-club-item"><span class="tm-sym-tri"></span>7i</span>
-        <span class="tm-club-item"><span class="tm-sym-cir"></span>9i</span>
-        <span class="tm-club-item"><span class="tm-sym-dia"></span>PW</span>
-        <span style="color:#64748b; font-weight:400; font-size:11px;">(Size: Peak Height / Launch°)</span>
+      <div class="tm-club-legend" role="group" aria-label="Club visibility toggles">
+        <button type="button" class="tm-club-toggle active" data-club="D" aria-pressed="true" onclick="tmToggleClub('D')"><span class="tm-sym-sq"></span>D</button>
+        <button type="button" class="tm-club-toggle active" data-club="7i" aria-pressed="true" onclick="tmToggleClub('7i')"><span class="tm-sym-tri"></span>7i</button>
+        <button type="button" class="tm-club-toggle active" data-club="9i" aria-pressed="true" onclick="tmToggleClub('9i')"><span class="tm-sym-cir"></span>9i</button>
+        <button type="button" class="tm-club-toggle active" data-club="PW" aria-pressed="true" onclick="tmToggleClub('PW')"><span class="tm-sym-dia"></span>PW</button>
+        <span style="color:#64748b; font-weight:400; font-size:11px;">(Tap to toggle)</span>
       </div>
       <div class="tm-cbar-wrap">
         <span class="tm-cbar-title">Ball Speed (m/s)</span>
